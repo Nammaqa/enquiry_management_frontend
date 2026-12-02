@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { apiRequest } from '../utils/api';
+import { sortEnquiriesByLatest } from '../utils/sortEnquiries';
 import type { CallLogEntry, Enquiry, Package, Subject } from '../types';
 import * as XLSX from 'xlsx';
 
@@ -202,14 +203,8 @@ export default function Contact() {
             });
         }
 
-        // Sort alphabetically by name
-        filtered = filtered.sort((a, b) => {
-            const nameA = a.name ? a.name.toLowerCase() : '';
-            const nameB = b.name ? b.name.toLowerCase() : '';
-            return nameA.localeCompare(nameB);
-        });
-
-        return filtered;
+        // Sort latest added/updated first
+        return sortEnquiriesByLatest(filtered);
     }, [displayedEnquiries, searchTerm, selectedDate]);
 
     // Pagination

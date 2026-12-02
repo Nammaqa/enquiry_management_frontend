@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { apiRequest } from '../utils/api';
+import { sortEnquiriesByLatest } from '../utils/sortEnquiries';
 import type { CallLogEntry, Enquiry, Package, Subject } from '../types';
 import * as XLSX from 'xlsx';
 
@@ -51,6 +52,7 @@ export default function PaidList() {
 
             // Filter to only fully paid status: those with a generated billing where balance is <= 0
             const fullyPaidEnquiries = enquiriesData.filter(e => {
+                if (e.isUnpaidIntern) return false;
                 if (e.billing && parseFloat(e.billing.balance) <= 0 && parseFloat(e.billing.packageCost) > 0) {
                     return true;
                 }
@@ -245,14 +247,8 @@ export default function PaidList() {
             });
         }
 
-        // Sort alphabetically by name
-        filtered = filtered.sort((a, b) => {
-            const nameA = a.name ? a.name.toLowerCase() : '';
-            const nameB = b.name ? b.name.toLowerCase() : '';
-            return nameA.localeCompare(nameB);
-        });
-
-        return filtered;
+        // Sort latest paid/added first
+        return sortEnquiriesByLatest(filtered, true);
     }, [enquiries, searchTerm, selectedDate]);
 
     const exportToXLSX = () => {
@@ -269,6 +265,7 @@ export default function PaidList() {
             'Email',
             'Location',
             'Status',
+            'Type',
             'Package',
             'Subjects',
             'Training Mode',
@@ -288,6 +285,7 @@ export default function PaidList() {
             enquiry.email,
             enquiry.current_location,
             getDisplayStatus(enquiry),
+            enquiry.isUnpaidIntern ? 'Unpaid' : 'Paid',
             getPackageName(enquiry.packageId),
             getSubjectNames(enquiry.subjectIds),
             enquiry.trainingMode,
@@ -315,6 +313,7 @@ export default function PaidList() {
             { wch: 25 }, // Email
             { wch: 15 }, // Location
             { wch: 15 }, // Status
+            { wch: 12 }, // Type
             { wch: 20 }, // Package
             { wch: 25 }, // Subjects
             { wch: 15 }, // Training Mode
@@ -458,30 +457,31 @@ export default function PaidList() {
                         <thead className="bg-slate-50 border-b border-slate-200">
                             <tr>
                                 <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[6%] align-top">Enquiry ID</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[15%] align-top">Candidate</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[10%] align-top">Status</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[14%] align-top">Candidate</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[9%] align-top">Status</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[8%] align-top">Type</th>
                                 <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[8%] align-top">Demo Status</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[8%] align-top">Nacademy</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[16%] align-top">Contact</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[13%] align-top">Package Info</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[11%] align-top">Training Prefs</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[7%] align-top">Nacademy</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[15%] align-top">Contact</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[12%] align-top">Package Info</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[10%] align-top">Training Prefs</th>
                                 {isAccounts && (
-                                    <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[10%] align-top">Actions</th>
+                                    <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[9%] align-top">Actions</th>
                                 )}
                                 <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[9%] align-top">Profession</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[10%] align-top">Date</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[9%] align-top">Date</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200">
                             {loading && enquiries.length === 0 ? (
                                 <tr>
-                                    <td colSpan={isAccounts ? 11 : 10} className="px-6 py-12 text-center text-slate-500">
+                                    <td colSpan={isAccounts ? 12 : 11} className="px-6 py-12 text-center text-slate-500">
                                         Loading paid list...
                                     </td>
                                 </tr>
                             ) : paginatedEnquiries.length === 0 ? (
                                 <tr>
-                                    <td colSpan={isAccounts ? 11 : 10} className="px-6 py-12 text-center text-slate-500">
+                                    <td colSpan={isAccounts ? 12 : 11} className="px-6 py-12 text-center text-slate-500">
                                         No fully paid candidates found.
                                     </td>
                                 </tr>
@@ -514,6 +514,11 @@ export default function PaidList() {
                                                 {getDisplayStatus(enquiry)}
                                             </span>
                                             <div className="text-xs text-slate-500 mt-1.5">Ref: {enquiry.referral || '-'}</div>
+                                        </td>
+                                        <td className="px-3 py-4">
+                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${enquiry.isUnpaidIntern ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'}`}>
+                                                {enquiry.isUnpaidIntern ? 'Unpaid' : 'Paid'}
+                                            </span>
                                         </td>
                                         <td className="px-3 py-4">
                                             {enquiry.isSentBack ? (
