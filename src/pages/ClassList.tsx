@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { apiRequest } from '../utils/api';
+import { sortEnquiriesByLatest } from '../utils/sortEnquiries';
 import type { Enquiry, Package, Subject } from '../types';
 import * as XLSX from 'xlsx';
 
@@ -55,12 +56,13 @@ export default function ClassList() {
                 apiRequest<Subject[]>('/api/subjects', { method: 'GET' })
             ]);
 
-            // Filter to only class status and exclude fully paid candidates
+            // Filter to only class status and exclude fully paid candidates (unpaid interns always remain in class list)
             const classEnquiries = enquiriesData.filter(e => {
                 if (e.candidateStatus !== 'class') return false;
-                
+                if (e.isUnpaidIntern) return true;
+
                 const isFullyPaid = e.billing && parseFloat(e.billing.balance) <= 0 && parseFloat(e.billing.packageCost) > 0;
-                
+
                 return !isFullyPaid;
             });
 
@@ -167,14 +169,8 @@ export default function ClassList() {
             });
         }
 
-        // Sort alphabetically by name
-        filtered = filtered.sort((a, b) => {
-            const nameA = a.name ? a.name.toLowerCase() : '';
-            const nameB = b.name ? b.name.toLowerCase() : '';
-            return nameA.localeCompare(nameB);
-        });
-
-        return filtered;
+        // Sort latest added/updated first
+        return sortEnquiriesByLatest(filtered);
     }, [enquiries, searchTerm, selectedDate]);
 
     const exportToXLSX = () => {
@@ -191,6 +187,7 @@ export default function ClassList() {
             'Email',
             'Location',
             'Status',
+            'Type',
             'Package',
             'Subjects',
             'Training Mode',
@@ -212,6 +209,7 @@ export default function ClassList() {
             enquiry.email,
             enquiry.current_location,
             enquiry.candidateStatus,
+            enquiry.isUnpaidIntern ? 'Unpaid' : 'Paid',
             getPackageName(enquiry.packageId),
             getSubjectNames(enquiry.subjectIds),
             enquiry.trainingMode,
@@ -241,6 +239,7 @@ export default function ClassList() {
             { wch: 25 }, // Email
             { wch: 15 }, // Location
             { wch: 15 }, // Status
+            { wch: 12 }, // Type
             { wch: 20 }, // Package
             { wch: 25 }, // Subjects
             { wch: 15 }, // Training Mode
@@ -386,27 +385,28 @@ export default function ClassList() {
                         <thead className="bg-slate-50 border-b border-slate-200">
                             <tr>
                                 <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[6%] align-top">Enquiry ID</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[16%] align-top">Candidate</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[10%] align-top">Status</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[15%] align-top">Candidate</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[9%] align-top">Status</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[8%] align-top">Type</th>
                                 <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[8%] align-top">Demo Status</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[8%] align-top">Nacademy</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[18%] align-top">Contact</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[14%] align-top">Package Info</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[13%] align-top">Training Prefs</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[7%] align-top">Nacademy</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[16%] align-top">Contact</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[13%] align-top">Package Info</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[11%] align-top">Training Prefs</th>
                                 <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[9%] align-top">Profession</th>
-                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[10%] align-top">Date</th>
+                                <th className="px-3 py-4 text-xs font-semibold text-black uppercase tracking-wider w-[9%] align-top">Date</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200">
                             {loading && enquiries.length === 0 ? (
                                 <tr>
-                                    <td colSpan={10} className="px-6 py-12 text-center text-slate-500">
+                                    <td colSpan={11} className="px-6 py-12 text-center text-slate-500">
                                         Loading class list...
                                     </td>
                                 </tr>
                             ) : paginatedEnquiries.length === 0 ? (
                                 <tr>
-                                    <td colSpan={10} className="px-6 py-12 text-center text-slate-500">
+                                    <td colSpan={11} className="px-6 py-12 text-center text-slate-500">
                                         No class candidates found.
                                     </td>
                                 </tr>
@@ -442,6 +442,11 @@ export default function ClassList() {
                                                 {enquiry.candidateStatus}
                                             </span>
                                             <div className="text-xs text-slate-500 mt-1.5">Ref: {enquiry.referral || '-'}</div>
+                                        </td>
+                                        <td className="px-3 py-4">
+                                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${enquiry.isUnpaidIntern ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'}`}>
+                                                {enquiry.isUnpaidIntern ? 'Unpaid' : 'Paid'}
+                                            </span>
                                         </td>
                                         <td className="px-3 py-4">
                                             {enquiry.isSentBack ? (

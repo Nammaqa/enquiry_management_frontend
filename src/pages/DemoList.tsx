@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { apiRequest } from '../utils/api';
+import { sortEnquiriesByLatest } from '../utils/sortEnquiries';
 import type { CallLogEntry, Enquiry, Package, Subject } from '../types';
 import * as XLSX from 'xlsx';
 
@@ -259,14 +260,8 @@ export default function DemoList() {
             });
         }
 
-        // Sort alphabetically by name
-        filtered = filtered.sort((a, b) => {
-            const nameA = a.name ? a.name.toLowerCase() : '';
-            const nameB = b.name ? b.name.toLowerCase() : '';
-            return nameA.localeCompare(nameB);
-        });
-
-        return filtered;
+        // Sort latest added/updated first
+        return sortEnquiriesByLatest(filtered);
     }, [enquiries, searchTerm, selectedDate]);
 
     const exportToXLSX = () => {
@@ -530,9 +525,16 @@ export default function DemoList() {
                                             )}
                                         </td>
                                         <td className="px-3 py-4">
-                                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-slate-900">
-                                                {enquiry.candidateStatus}
-                                            </span>
+                                            <div className="flex flex-wrap items-center gap-1">
+                                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-slate-900">
+                                                    {enquiry.candidateStatus}
+                                                </span>
+                                                {enquiry.isUnpaidIntern && (
+                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-100 text-purple-800">
+                                                        Unpaid Intern
+                                                    </span>
+                                                )}
+                                            </div>
                                             <div className="text-xs text-slate-500 mt-1.5">Ref: {enquiry.referral || '-'}</div>
                                         </td>
                                         <td className="px-3 py-4">

@@ -91,7 +91,9 @@ export default function CandidateDetails() {
     const [manuallyAddedSubjectIds, setManuallyAddedSubjectIds] = useState<number[]>([]);
     const [feesByPackage, setFeesByPackage] = useState<Record<number, string>>({});
     const [feesBySubject, setFeesBySubject] = useState<Record<number, string>>({});
+    const [isUnpaidInternForm, setIsUnpaidInternForm] = useState<boolean>(false);
     const [savingFees, setSavingFees] = useState(false);
+    const [movingToClass, setMovingToClass] = useState(false);
     const [hasUnsavedFeesDraft, setHasUnsavedFeesDraft] = useState(false);
     const [newSubjectToAdd, setNewSubjectToAdd] = useState<number | null>(null);
     const [logForm, setLogForm] = useState({ title: '', description: '' });
@@ -143,9 +145,13 @@ export default function CandidateDetails() {
     const statusOptions = isCounsellor
         ? enquiry?.candidateStatus === 'enquiry stage'
             ? ['demo']
-            : ['enquiry stage', 'demo']
+            : enquiry?.candidateStatus === 'demo' && enquiry?.isUnpaidIntern
+                ? ['enquiry stage', 'demo', 'class']
+                : ['enquiry stage', 'demo']
         : isAccounts && isDemoCandidate
-            ? ['enquiry stage', 'demo']
+            ? enquiry?.isUnpaidIntern
+                ? ['enquiry stage', 'demo', 'class']
+                : ['enquiry stage', 'demo']
             : ['enquiry stage', 'demo', 'qualified demo', 'class', 'class qualified'];
 
     const mapOtherValue = (value: string | undefined, options: string[]) => ({
@@ -231,13 +237,17 @@ export default function CandidateDetails() {
         return subjectIds.filter(id => !packageSubjectIds.includes(id));
     };
 
-    const buildTargetedFees = (packageId: number | null, subjectIds: number[]) => {
+    const buildTargetedFees = (
+        packageId: number | null,
+        subjectIds: number[],
+        isUnpaidIntern: boolean = isUnpaidInternForm
+    ) => {
         const fees: Record<string, number> = {};
 
         // 1. Add package fee if present
         if (packageId) {
             const pkgName = getPackageName(packageId);
-            fees[pkgName] = getSelectedPackageFee(packageId);
+            fees[pkgName] = isUnpaidIntern ? 0 : getSelectedPackageFee(packageId);
         }
 
         // 2. Identify subjects that are NOT part of the package (extra subjects)
@@ -247,10 +257,60 @@ export default function CandidateDetails() {
         // 3. Add individual extra subject fees
         extraSubjectIds.forEach(subjectId => {
             const subjectName = subjects.find(subject => subject.id === subjectId)?.name || `Subject ${subjectId}`;
-            fees[subjectName] = getSubjectFee(subjectId);
+            fees[subjectName] = isUnpaidIntern ? 0 : getSubjectFee(subjectId);
         });
 
         return fees;
+    };
+
+    const handleStudentFeeTypeChange = (nextIsUnpaidIntern: boolean) => {
+        setHasUnsavedFeesDraft(true);
+        setIsUnpaidInternForm(nextIsUnpaidIntern);
+
+        const packageId = detailsForm.packageId ?? null;
+        const subjectIds = detailsForm.subjectIds || [];
+        const pkgSubjectIds = getPackageSubjectIds(packageId);
+        const extraIds = subjectIds.filter(id => !pkgSubjectIds.includes(id));
+
+        if (nextIsUnpaidIntern) {
+            if (packageId) {
+                setFeesByPackage(prev => ({ ...prev, [packageId]: '0' }));
+            }
+            if (extraIds.length > 0) {
+                setFeesBySubject(prev => {
+                    const next = { ...prev };
+                    extraIds.forEach(id => {
+                        next[id] = '0';
+                    });
+                    return next;
+                });
+            }
+        } else {
+            if (packageId) {
+                setFeesByPackage(prev => {
+                    const pkgName = getPackageName(packageId);
+                    const savedFee = enquiry?.targetedFees?.[pkgName];
+                    const restored = savedFee !== undefined && Number(savedFee) > 0 ? String(savedFee) : '';
+                    return {
+                        ...prev,
+                        [packageId]: prev[packageId] === '0' ? restored : prev[packageId],
+                    };
+                });
+            }
+            if (extraIds.length > 0) {
+                setFeesBySubject(prev => {
+                    const next = { ...prev };
+                    extraIds.forEach(id => {
+                        if (next[id] === '0') {
+                            const subjectName = subjects.find(s => s.id === id)?.name;
+                            const savedFee = subjectName ? enquiry?.targetedFees?.[subjectName] : undefined;
+                            next[id] = savedFee !== undefined && Number(savedFee) > 0 ? String(savedFee) : '';
+                        }
+                    });
+                    return next;
+                });
+            }
+        }
     };
 
     const getPackageSaveMessage = (packageId: number | null) => {
@@ -263,34 +323,47 @@ export default function CandidateDetails() {
     const savePackageSubjectUpdate = async (
         packageId: number | null,
         subjectIds: number[],
-        successMessage: string = getPackageSaveMessage(packageId)
+        successMessage: string = getPackageSaveMessage(packageId),
+        options?: { moveToClass?: boolean }
     ): Promise<boolean> => {
         if (!enquiry) return false;
 
         setUpdateError(null);
         setSavingFees(true);
 
-        // Compute total fee for billing
-        let totalFee = packageId ? getSelectedPackageFee(packageId) : 0;
+        // Compute total fee for billing (always 0 for unpaid intern)
+        let totalFee = 0;
+        if (!isUnpaidInternForm) {
+            totalFee = packageId ? getSelectedPackageFee(packageId) : 0;
 
-        const packageSubjectIds = getPackageSubjectIds(packageId);
-        const extraSubjectIds = subjectIds.filter(id => !packageSubjectIds.includes(id));
-        totalFee += extraSubjectIds.reduce((sum, id) => sum + getSubjectFee(id), 0);
+            const packageSubjectIds = getPackageSubjectIds(packageId);
+            const extraSubjectIds = subjectIds.filter(id => !packageSubjectIds.includes(id));
+            totalFee += extraSubjectIds.reduce((sum, id) => sum + getSubjectFee(id), 0);
+        }
 
         try {
-            const builtFees = buildTargetedFees(packageId, subjectIds);
+            const builtFees = buildTargetedFees(packageId, subjectIds, isUnpaidInternForm);
 
             // 1. Save enquiry
-            const response = await apiRequest<Enquiry>(`/api/enquiries/${enquiry.id}`, {
+            const response = await apiRequest<any>(`/api/enquiries/${enquiry.id}`, {
                 method: 'PUT',
                 body: {
                     packageId: packageId ?? null,
                     subjectIds,
                     targetedFees: builtFees,
+                    isUnpaidIntern: isUnpaidInternForm,
                 },
             });
 
-            setEnquiry(prev => prev ? ({ ...prev, ...(response || {}), packageId: packageId ?? null, subjectIds, targetedFees: builtFees }) : prev);
+            const updatedFields = response?.data ?? response ?? {};
+            setEnquiry(prev => prev ? ({
+                ...prev,
+                ...updatedFields,
+                packageId: packageId ?? null,
+                subjectIds,
+                targetedFees: builtFees,
+                isUnpaidIntern: isUnpaidInternForm,
+            }) : prev);
 
             // 2. Create or update billing record
             try {
@@ -299,17 +372,17 @@ export default function CandidateDetails() {
                 const subjectIdsForBilling = subjectIds.length > 0 ? subjectIds : null;
 
                 if (billingData?.id) {
-                    // Update existing billing — keep amountPaid/balance, refresh packageCost and fee breakdown
-                    const existingPaid = parseFloat(billingData.amountPaid) || 0;
-                    const newBalance = Math.max(0, totalFee - existingPaid);
+                    // Update existing billing — reset to 0 for unpaid intern, otherwise keep amountPaid/balance
+                    const existingPaid = isUnpaidInternForm ? 0 : (parseFloat(billingData.amountPaid) || 0);
+                    const newBalance = isUnpaidInternForm ? 0 : Math.max(0, totalFee - existingPaid);
                     await apiRequest<any>(`/api/billings/${billingData.id}`, {
                         method: 'PUT',
                         body: {
                             enquiryId: enquiry.id,
                             packageCost: totalFee,
-                            discount: billingData.discount ?? 0,
-                            gst: billingData.gst ?? 0,
-                            gstAmount: billingData.gstAmount ?? 0,
+                            discount: isUnpaidInternForm ? 0 : (billingData.discount ?? 0),
+                            gst: isUnpaidInternForm ? 0 : (billingData.gst ?? 0),
+                            gstAmount: isUnpaidInternForm ? 0 : (billingData.gstAmount ?? 0),
                             amountPaid: existingPaid,
                             balance: newBalance,
                             packageType,
@@ -344,6 +417,28 @@ export default function CandidateDetails() {
                 // Don't block the main success — fee data is saved on the enquiry
             }
 
+            if (options?.moveToClass && isUnpaidInternForm && enquiry.candidateStatus === 'demo') {
+                const statusResponse = await apiRequest<{ message: string; enquiry: Enquiry }>('/api/enquiries/change-status', {
+                    method: 'POST',
+                    body: {
+                        enquiryId: enquiry.id,
+                        newStatus: 'class',
+                    },
+                });
+                const movedEnquiry = statusResponse?.enquiry;
+                setEnquiry(prev => prev ? ({
+                    ...prev,
+                    ...(movedEnquiry || {}),
+                    candidateStatus: movedEnquiry?.candidateStatus || 'class',
+                    isUnpaidIntern: true,
+                }) : prev);
+                setModalMessage({
+                    type: 'success',
+                    message: 'Unpaid intern fees set to ₹0 and student moved to Class List successfully.',
+                });
+                return true;
+            }
+
             setModalMessage({ type: 'success', message: successMessage });
             return true;
         } catch (err) {
@@ -356,6 +451,39 @@ export default function CandidateDetails() {
             return false;
         } finally {
             setSavingFees(false);
+        }
+    };
+
+    const handleMoveUnpaidInternToClass = async () => {
+        if (!enquiry || !enquiry.isUnpaidIntern || enquiry.candidateStatus !== 'demo') return;
+
+        setMovingToClass(true);
+        try {
+            const response = await apiRequest<{ message: string; enquiry: Enquiry }>('/api/enquiries/change-status', {
+                method: 'POST',
+                body: {
+                    enquiryId: enquiry.id,
+                    newStatus: 'class',
+                },
+            });
+            const movedEnquiry = response?.enquiry;
+            setEnquiry(prev => prev ? ({
+                ...prev,
+                ...(movedEnquiry || {}),
+                candidateStatus: movedEnquiry?.candidateStatus || 'class',
+            }) : prev);
+            setModalMessage({
+                type: 'success',
+                message: 'Unpaid intern moved to Class List without fees successfully.',
+            });
+        } catch (err) {
+            console.error('Failed to move unpaid intern to class:', err);
+            setModalMessage({
+                type: 'error',
+                message: err instanceof Error ? err.message : 'Failed to move student to Class List.',
+            });
+        } finally {
+            setMovingToClass(false);
         }
     };
 
@@ -372,7 +500,7 @@ export default function CandidateDetails() {
             ...prev,
             subjectIds: updatedSubjectIds,
         }));
-        setFeesBySubject(prev => ({ ...prev, [newSubjectToAdd]: '' }));
+        setFeesBySubject(prev => ({ ...prev, [newSubjectToAdd]: isUnpaidInternForm ? '0' : '' }));
         setNewSubjectToAdd(null);
     };
 
@@ -845,6 +973,7 @@ export default function CandidateDetails() {
                 packageId: enquiry.packageId,
                 subjectIds: enquiry.subjectIds || [],
             });
+            setIsUnpaidInternForm(Boolean(enquiry.isUnpaidIntern));
             loadPackageSubjectOptions();
         }
     }, [enquiry]);
@@ -860,12 +989,12 @@ export default function CandidateDetails() {
             const subjectName = subjects.find(subject => subject.id === subjectId)?.name;
             if (!subjectName) return acc;
             const fee = feeLookup[subjectName.toLowerCase()];
-            if (fee !== undefined && fee !== 0) acc[subjectId] = fee.toString();
+            if (fee !== undefined && (fee !== 0 || enquiry.isUnpaidIntern)) acc[subjectId] = fee.toString();
             return acc;
         }, {});
 
         setFeesBySubject(prev => ({ ...mappedFees, ...prev }));
-    }, [enquiry?.targetedFees, enquiry?.subjectIds, subjects]);
+    }, [enquiry?.targetedFees, enquiry?.subjectIds, enquiry?.isUnpaidIntern, subjects]);
 
     // Validate phone number format (10 digits starting with 9, 8, 7, or 6)
     const validatePhoneNumber = (phone: string): string | null => {
@@ -1282,9 +1411,10 @@ export default function CandidateDetails() {
             key === secondKeys[index] && Number(first[key] || 0) === Number(second[key] || 0)
         ));
     };
-    const draftedTargetedFees = buildTargetedFees(detailsForm.packageId ?? null, detailsForm.subjectIds || []);
+    const draftedTargetedFees = buildTargetedFees(detailsForm.packageId ?? null, detailsForm.subjectIds || [], isUnpaidInternForm);
     const hasUnsavedFeesChanges = isEditingFees && (
         hasUnsavedFeesDraft ||
+        isUnpaidInternForm !== Boolean(enquiry.isUnpaidIntern) ||
         (detailsForm.packageId ?? null) !== (enquiry.packageId ?? null) ||
         !sameIds(detailsForm.subjectIds || [], enquiry.subjectIds || []) ||
         !sameFeeBreakdown(draftedTargetedFees, enquiry.targetedFees || {})
@@ -2057,7 +2187,17 @@ export default function CandidateDetails() {
                             {expandedSections.fees && (
                                 <div className="px-6 pb-6 border-t border-slate-200">
                                     {!isEditingFees && (
-                                        <div className="flex justify-end pt-4 mb-4">
+                                        <div className="flex flex-wrap items-center justify-end gap-3 pt-4 mb-4">
+                                            {enquiry.isUnpaidIntern && enquiry.candidateStatus === 'demo' && (
+                                                <button
+                                                    type="button"
+                                                    onClick={handleMoveUnpaidInternToClass}
+                                                    disabled={movingToClass}
+                                                    className="inline-flex items-center justify-center rounded-3xl bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                                                >
+                                                    {movingToClass ? 'Moving to Class...' : 'Move to Class'}
+                                                </button>
+                                            )}
                                             <button
                                                 type="button"
                                                 onClick={() => {
@@ -2071,6 +2211,37 @@ export default function CandidateDetails() {
                                         </div>
                                     )}
                                     <div className="space-y-4">
+                                        <div className="rounded-3xl border border-slate-200 bg-slate-50 p-4">
+                                            <p className="text-xs uppercase tracking-[0.16em] text-slate-500 mb-3">Student Category</p>
+                                            <div className="flex flex-wrap gap-4">
+                                                <label className={`flex items-center gap-2.5 rounded-2xl border px-4 py-2.5 text-sm font-medium transition-all ${!isUnpaidInternForm ? 'border-indigo-500 bg-indigo-50 text-indigo-900' : 'border-slate-300 bg-white text-slate-700'} ${!isEditingFees ? 'opacity-75 cursor-not-allowed' : 'cursor-pointer hover:border-indigo-300'}`}>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={!isUnpaidInternForm}
+                                                        disabled={!isEditingFees}
+                                                        onChange={() => handleStudentFeeTypeChange(false)}
+                                                        className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+                                                    />
+                                                    <span>Paid Students</span>
+                                                </label>
+                                                <label className={`flex items-center gap-2.5 rounded-2xl border px-4 py-2.5 text-sm font-medium transition-all ${isUnpaidInternForm ? 'border-indigo-500 bg-indigo-50 text-indigo-900' : 'border-slate-300 bg-white text-slate-700'} ${!isEditingFees ? 'opacity-75 cursor-not-allowed' : 'cursor-pointer hover:border-indigo-300'}`}>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={isUnpaidInternForm}
+                                                        disabled={!isEditingFees}
+                                                        onChange={() => handleStudentFeeTypeChange(true)}
+                                                        className="w-4 h-4 text-indigo-600 rounded border-slate-300 focus:ring-indigo-500"
+                                                    />
+                                                    <span>Unpaid Intern</span>
+                                                </label>
+                                            </div>
+                                            <p className="text-xs text-slate-500 mt-2">
+                                                {isUnpaidInternForm
+                                                    ? 'Unpaid Intern selected: Fees are automatically set to ₹0 and the student can move to Class without paying fees.'
+                                                    : 'Paid Students selected: Enter package and additional subject fees as usual.'}
+                                            </p>
+                                        </div>
+
                                         <div className="rounded-3xl border border-slate-200 bg-slate-50 p-4">
                                             <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
                                                 <div className="flex-1">
@@ -2092,6 +2263,10 @@ export default function CandidateDetails() {
                                                                     packageId: newPackageId,
                                                                     subjectIds: Array.from(new Set([...newPkgSubjectIds, ...manuallyAddedSubjectIds])),
                                                                 }));
+
+                                                                if (isUnpaidInternForm && newPackageId) {
+                                                                    setFeesByPackage(prev => ({ ...prev, [newPackageId]: '0' }));
+                                                                }
                                                             }}
                                                             className="flex-1 rounded-3xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-100 disabled:opacity-70"
                                                         >
@@ -2109,16 +2284,18 @@ export default function CandidateDetails() {
                                                             const pkgName = getPackageName(detailsForm.packageId);
                                                             const savedFee = enquiry?.targetedFees && pkgName in enquiry.targetedFees ? enquiry.targetedFees[pkgName] : undefined;
 
-                                                            const inputValue = detailsForm.packageId
-                                                                ? (feesByPackage[detailsForm.packageId] !== undefined
-                                                                    ? feesByPackage[detailsForm.packageId]
-                                                                    : (savedFee !== undefined && savedFee !== 0 ? String(savedFee) : ''))
-                                                                : '';
+                                                            const inputValue = isUnpaidInternForm
+                                                                ? '0'
+                                                                : detailsForm.packageId
+                                                                    ? (feesByPackage[detailsForm.packageId] !== undefined
+                                                                        ? feesByPackage[detailsForm.packageId]
+                                                                        : (savedFee !== undefined && savedFee !== 0 ? String(savedFee) : ''))
+                                                                    : '';
 
-                                                            if (savedFee !== undefined && savedFee > 0 && !isEditingFees) {
+                                                            if (!isEditingFees && ((savedFee !== undefined && savedFee > 0) || isUnpaidInternForm)) {
                                                                 return (
                                                                     <div className="flex items-center gap-2 px-4 py-3 bg-indigo-50 border border-indigo-100 rounded-3xl text-sm h-[46px]">
-                                                                        <span className="font-bold text-indigo-700">₹{savedFee}</span>
+                                                                        <span className="font-bold text-indigo-700">₹{isUnpaidInternForm ? 0 : savedFee}</span>
                                                                     </div>
                                                                 );
                                                             }
@@ -2128,7 +2305,7 @@ export default function CandidateDetails() {
                                                                     type="text"
                                                                     inputMode="numeric"
                                                                     value={inputValue}
-                                                                    disabled={!isEditingFees}
+                                                                    disabled={!isEditingFees || isUnpaidInternForm}
                                                                     onChange={(e) => {
                                                                         const raw = e.target.value;
                                                                         const cleaned = raw.replace(/[^0-9.]/g, '');
@@ -2137,7 +2314,7 @@ export default function CandidateDetails() {
                                                                             setFeesByPackage(prev => ({ ...prev, [detailsForm.packageId as number]: cleaned }));
                                                                         }
                                                                     }}
-                                                                    className={`no-spinner w-full rounded-3xl border border-slate-300 px-4 py-3 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 ${!isEditingFees ? 'bg-slate-50 text-slate-500 cursor-not-allowed' : 'bg-white text-slate-900'}`}
+                                                                    className={`no-spinner w-full rounded-3xl border border-slate-300 px-4 py-3 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 ${(!isEditingFees || isUnpaidInternForm) ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-white text-slate-900'}`}
                                                                     placeholder="Enter package fee"
                                                                 />
                                                             );
@@ -2266,14 +2443,16 @@ export default function CandidateDetails() {
                                                                         const subjectName = subjects.find(s => s.id === subjectId)?.name;
                                                                         const previouslyAddedFee = subjectName && enquiry?.targetedFees && subjectName in enquiry.targetedFees ? enquiry.targetedFees[subjectName] : undefined;
 
-                                                                        const inputValue = feesBySubject[subjectId] !== undefined 
-                                                                            ? feesBySubject[subjectId] 
-                                                                            : (previouslyAddedFee !== undefined && previouslyAddedFee !== 0 ? String(previouslyAddedFee) : '');
+                                                                        const inputValue = isUnpaidInternForm
+                                                                            ? '0'
+                                                                            : feesBySubject[subjectId] !== undefined 
+                                                                                ? feesBySubject[subjectId] 
+                                                                                : (previouslyAddedFee !== undefined && previouslyAddedFee !== 0 ? String(previouslyAddedFee) : '');
 
-                                                                        if (previouslyAddedFee !== undefined && previouslyAddedFee > 0 && !isEditingFees) {
+                                                                        if (!isEditingFees && ((previouslyAddedFee !== undefined && previouslyAddedFee > 0) || isUnpaidInternForm)) {
                                                                             return (
                                                                                 <div className="flex items-center gap-2 px-4 py-3 bg-indigo-50 border border-indigo-100 rounded-3xl text-sm h-[46px]">
-                                                                                    <span className="font-bold text-indigo-700">₹{previouslyAddedFee}</span>
+                                                                                    <span className="font-bold text-indigo-700">₹{isUnpaidInternForm ? 0 : previouslyAddedFee}</span>
                                                                                 </div>
                                                                             );
                                                                         }
@@ -2283,14 +2462,14 @@ export default function CandidateDetails() {
                                                                                 type="text"
                                                                                 inputMode="numeric"
                                                                                 value={inputValue}
-                                                                                disabled={!isEditingFees}
+                                                                                disabled={!isEditingFees || isUnpaidInternForm}
                                                                                 onChange={(e) => {
                                                                                     const raw = e.target.value;
                                                                                     const cleaned = raw.replace(/[^0-9.]/g, '');
                                                                                     setHasUnsavedFeesDraft(true);
                                                                                     setFeesBySubject(prev => ({ ...prev, [subjectId]: cleaned }));
                                                                                 }}
-                                                                                className="no-spinner w-full rounded-3xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 disabled:bg-slate-100 disabled:opacity-70"
+                                                                                className={`no-spinner w-full rounded-3xl border border-slate-300 px-4 py-3 text-sm focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 ${(!isEditingFees || isUnpaidInternForm) ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-white text-slate-900'}`}
                                                                                 placeholder="Enter subject fee"
                                                                             />
                                                                         );
@@ -2308,6 +2487,7 @@ export default function CandidateDetails() {
                                             <div className="flex justify-between gap-3 mb-1">
                                                 <span className="font-medium text-slate-700">Total entered fees</span>
                                                 <span className="font-bold text-indigo-700 text-base">₹{(() => {
+                                                    if (isUnpaidInternForm) return 0;
                                                     let sum = detailsForm.packageId ? getSelectedPackageFee(detailsForm.packageId) : 0;
                                                     const pkgSubIds = detailsForm.packageId ? (() => {
                                                         const pkg = packages.find(p => p.id === detailsForm.packageId);
@@ -2319,70 +2499,100 @@ export default function CandidateDetails() {
                                                     return sum;
                                                 })().toFixed(2)}</span>
                                             </div>
-                                            <p className="text-xs text-slate-500">This is the total that will be saved as the billing package cost.</p>
+                                            <p className="text-xs text-slate-500">
+                                                {isUnpaidInternForm
+                                                    ? 'Unpaid intern fees will be saved as ₹0.00.'
+                                                    : 'This is the total that will be saved as the billing package cost.'}
+                                            </p>
                                         </div>
 
-                                        {isEditingFees && (
-                                            <div className="flex flex-wrap gap-3 pt-4">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        savePackageSubjectUpdate(
-                                                            detailsForm.packageId ?? null,
-                                                            detailsForm.subjectIds || [],
-                                                            'Fees updated successfully'
-                                                        ).then(saved => {
-                                                            if (saved) {
-                                                                setHasUnsavedFeesDraft(false);
-                                                                setIsEditingFees(false);
+                                        {isEditingFees && (() => {
+                                            const pkgSubIds = detailsForm.packageId ? (() => {
+                                                const pkg = packages.find(p => p.id === detailsForm.packageId);
+                                                const pkgSubjects = (pkg as any)?.subjects ?? (pkg as any)?.Subjects ?? [];
+                                                return (pkgSubjects as { id: number }[]).map(s => s.id);
+                                            })() : [];
+                                            const extraIds = (detailsForm.subjectIds || []).filter(id => !pkgSubIds.includes(id));
+                                            const hasPackageOrSubject = Boolean(detailsForm.packageId) || (detailsForm.subjectIds?.length ?? 0) > 0;
+                                            const hasValidPackageFee = !detailsForm.packageId ||
+                                                (feesByPackage[detailsForm.packageId] !== undefined
+                                                    ? feesByPackage[detailsForm.packageId] !== '' && Number(feesByPackage[detailsForm.packageId]) > 0
+                                                    : (enquiry?.targetedFees && getPackageName(detailsForm.packageId) in enquiry.targetedFees && Number(enquiry.targetedFees[getPackageName(detailsForm.packageId)]) > 0));
+                                            const hasValidSubjectFees = extraIds.every(subjectId => {
+                                                const subjectName = subjects.find(s => s.id === subjectId)?.name || '';
+                                                return feesBySubject[subjectId] !== undefined
+                                                    ? feesBySubject[subjectId] !== '' && Number(feesBySubject[subjectId]) > 0
+                                                    : (enquiry?.targetedFees && subjectName in enquiry.targetedFees && Number(enquiry.targetedFees[subjectName]) > 0);
+                                            });
+                                            const canSaveFees = isUnpaidInternForm
+                                                ? hasPackageOrSubject
+                                                : (hasValidPackageFee && hasValidSubjectFees);
+
+                                            return (
+                                                <div className="flex flex-wrap gap-3 pt-4">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            savePackageSubjectUpdate(
+                                                                detailsForm.packageId ?? null,
+                                                                detailsForm.subjectIds || [],
+                                                                isUnpaidInternForm ? 'Unpaid intern fees saved as ₹0' : 'Fees updated successfully'
+                                                            ).then(saved => {
+                                                                if (saved) {
+                                                                    setHasUnsavedFeesDraft(false);
+                                                                    setIsEditingFees(false);
+                                                                }
+                                                            });
+                                                        }}
+                                                        disabled={savingFees || !canSaveFees}
+                                                        className="inline-flex items-center justify-center rounded-3xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                                                    >
+                                                        {savingFees ? 'Saving...' : 'Save fees'}
+                                                    </button>
+                                                    {isUnpaidInternForm && enquiry.candidateStatus === 'demo' && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                savePackageSubjectUpdate(
+                                                                    detailsForm.packageId ?? null,
+                                                                    detailsForm.subjectIds || [],
+                                                                    'Unpaid intern moved to Class List successfully',
+                                                                    { moveToClass: true }
+                                                                ).then(saved => {
+                                                                    if (saved) {
+                                                                        setHasUnsavedFeesDraft(false);
+                                                                        setIsEditingFees(false);
+                                                                    }
+                                                                });
+                                                            }}
+                                                            disabled={savingFees || !canSaveFees}
+                                                            className="inline-flex items-center justify-center rounded-3xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                                                        >
+                                                            {savingFees ? 'Processing...' : 'Save & Move to Class'}
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setIsEditingFees(false);
+                                                            setHasUnsavedFeesDraft(false);
+                                                            if (enquiry) {
+                                                                setIsUnpaidInternForm(Boolean(enquiry.isUnpaidIntern));
+                                                                setDetailsForm(prev => ({
+                                                                    ...prev,
+                                                                    packageId: enquiry.packageId,
+                                                                    subjectIds: enquiry.subjectIds || [],
+                                                                }));
+                                                                setManuallyAddedSubjectIds(getManualSubjectIds(enquiry.packageId, enquiry.subjectIds || []));
                                                             }
-                                                        });
-                                                    }}
-                                                    disabled={savingFees || !(() => {
-    const pkgSubIds = detailsForm.packageId ? (() => {
-        const pkg = packages.find(p => p.id === detailsForm.packageId);
-        const pkgSubjects = (pkg as any)?.subjects ?? (pkg as any)?.Subjects ?? [];
-        return (pkgSubjects as { id: number }[]).map(s => s.id);
-    })() : [];
-    const extraIds = (detailsForm.subjectIds || []).filter(id => !pkgSubIds.includes(id));
-    const hasValidPackageFee = !detailsForm.packageId || 
-        (feesByPackage[detailsForm.packageId] !== undefined 
-            ? feesByPackage[detailsForm.packageId] !== '' && Number(feesByPackage[detailsForm.packageId]) > 0
-            : (enquiry?.targetedFees && getPackageName(detailsForm.packageId) in enquiry.targetedFees && Number(enquiry.targetedFees[getPackageName(detailsForm.packageId)]) > 0));
-    const hasValidSubjectFees = extraIds.every(subjectId => {
-        const subjectName = subjects.find(s => s.id === subjectId)?.name || '';
-        return feesBySubject[subjectId] !== undefined 
-            ? feesBySubject[subjectId] !== '' && Number(feesBySubject[subjectId]) > 0
-            : (enquiry?.targetedFees && subjectName in enquiry.targetedFees && Number(enquiry.targetedFees[subjectName]) > 0);
-    });
-    return hasValidPackageFee && hasValidSubjectFees;
-})()}
-                                                    className="inline-flex items-center justify-center rounded-3xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
-                                                >
-                                                    {savingFees ? 'Saving...' : 'Save fees'}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setIsEditingFees(false);
-                                                        setHasUnsavedFeesDraft(false);
-                                                        if (enquiry) {
-                                                            setDetailsForm(prev => ({
-                                                                ...prev,
-                                                                packageId: enquiry.packageId,
-                                                                subjectIds: enquiry.subjectIds || [],
-                                                            }));
-                                                            setManuallyAddedSubjectIds(getManualSubjectIds(enquiry.packageId, enquiry.subjectIds || []));
-                                                            // Also reset any fee edits to what is on the server if needed...
-                                                            // But targetedFees logic is already handling this somewhat through getSelectedPackageFee.
-                                                        }
-                                                    }}
-                                                    // className="inline-flex items-center justify-center rounded-3xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
-                                                >
-                                                    
-                                                </button>
-                                            </div>
-                                        )}
+                                                        }}
+                                                        className="inline-flex items-center justify-center rounded-3xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                                                    >
+                                                        Cancel
+                                                    </button>
+                                                </div>
+                                            );
+                                        })()}
 
                                         {/* Saved billing summary */}
                                         {hasUnsavedFeesChanges && (
@@ -2451,7 +2661,31 @@ export default function CandidateDetails() {
                                     <div className="px-6 pb-6 border-t border-slate-200">
                                         <div className="rounded-3xl border border-slate-200 bg-white p-5 space-y-6">
                                             {/* top warning removed — moved closer to payment input */}
-                                            {enquiry && ((isAccounts && enquiry.targetedFees && Object.keys(enquiry.targetedFees).length > 0) || calculatePaymentDetails(enquiry).packageCost > 0) ? (
+                                            {enquiry?.isUnpaidIntern ? (
+                                                <div className="rounded-3xl border border-purple-200 bg-purple-50 p-5 space-y-4">
+                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                        <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-purple-100 text-purple-800">
+                                                            Unpaid Intern
+                                                        </span>
+                                                        <span className="text-sm font-bold text-slate-900">Fees: ₹0.00</span>
+                                                    </div>
+                                                    <p className="text-sm text-slate-700">
+                                                        This candidate is registered as an Unpaid Intern. No fee payment is required to move to Class.
+                                                    </p>
+                                                    {enquiry.candidateStatus === 'demo' && (
+                                                        <div className="flex justify-end">
+                                                            <button
+                                                                type="button"
+                                                                onClick={handleMoveUnpaidInternToClass}
+                                                                disabled={movingToClass}
+                                                                className="px-6 py-3 bg-emerald-600 text-white text-sm font-semibold rounded-3xl hover:bg-emerald-700 disabled:bg-slate-400 transition-colors"
+                                                            >
+                                                                {movingToClass ? 'Moving to Class...' : 'Move to Class without Payment'}
+                                                            </button>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            ) : enquiry && ((isAccounts && enquiry.targetedFees && Object.keys(enquiry.targetedFees).length > 0) || calculatePaymentDetails(enquiry).packageCost > 0) ? (
                                                 <>
                                                     <div className="space-y-4">
                                                         <div className="text-sm font-semibold text-slate-900 pb-3 border-b border-slate-200">Billing Summary</div>
