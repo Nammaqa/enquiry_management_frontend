@@ -7,6 +7,8 @@ interface Student {
     email: string;
     phone: string;
     candidateStatus?: string;
+    isUnpaidIntern?: boolean;
+    learnerRoleLabel?: string;
     paymentStatus?: string;
 }
 
@@ -185,13 +187,14 @@ export default function BatchStudentsModal({ isOpen, onClose, batchId, batchName
                                     <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase">Name</th>
                                     <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase">Email</th>
                                     <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase">Phone</th>
+                                    <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase">Role / Type</th>
                                     <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase">Status</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 bg-white">
                                 {loading && students.length === 0 ? (
                                     <tr>
-                                        <td colSpan={5} className="px-6 py-8 text-center text-slate-500 text-sm">
+                                        <td colSpan={6} className="px-6 py-8 text-center text-slate-500 text-sm">
                                             <div className="flex items-center justify-center gap-2">
                                                 <svg className="animate-spin h-5 w-5 text-indigo-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                                                     <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
@@ -203,7 +206,7 @@ export default function BatchStudentsModal({ isOpen, onClose, batchId, batchName
                                     </tr>
                                 ) : students.length === 0 ? (
                                     <tr>
-                                        <td colSpan={5} className="px-6 py-8 text-center text-slate-500 text-sm">
+                                        <td colSpan={6} className="px-6 py-8 text-center text-slate-500 text-sm">
                                             No students enrolled in this batch.
                                         </td>
                                     </tr>
@@ -221,6 +224,11 @@ export default function BatchStudentsModal({ isOpen, onClose, batchId, batchName
                                             <td className="px-6 py-3 text-sm text-slate-800 font-medium">{student.name}</td>
                                             <td className="px-6 py-3 text-sm text-slate-600">{student.email}</td>
                                             <td className="px-6 py-3 text-sm text-slate-600">{student.phone}</td>
+                                            <td className="px-6 py-3 text-sm">
+                                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${student.isUnpaidIntern ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                                                    {student.isUnpaidIntern ? 'Unpaid Intern (Unpaid)' : 'Student (Paid)'}
+                                                </span>
+                                            </td>
                                             <td className="px-6 py-3 text-sm text-slate-600 capitalize">{(student.paymentStatus === 'fully paid' || student.paymentStatus === 'paid') ? 'paid' : (student.candidateStatus || '-')}</td>
                                         </tr>
                                     ))

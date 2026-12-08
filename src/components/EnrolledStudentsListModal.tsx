@@ -13,6 +13,7 @@ interface EnrolledStudent {
     email: string;
     phone: string;
     candidateStatus: string;
+    isUnpaidIntern?: boolean;
     enrolledBatches: BatchInfo[];
 }
 
@@ -54,7 +55,7 @@ export default function EnrolledStudentsListModal({ isOpen, onClose }: EnrolledS
         setLoading(true);
         setError(null);
         try {
-            const response = await apiRequest('/api/batches/students/enrollment');
+            const response = await apiRequest('/api/batches/students/enrollment?all=1');
             if (response.success) {
                 // Filter to only those who are enrolled in at least one batch
                 const enrolledOnly = response.data.filter((s: EnrolledStudent) => s.enrolledBatches && s.enrolledBatches.length > 0);
@@ -221,6 +222,7 @@ export default function EnrolledStudentsListModal({ isOpen, onClose }: EnrolledS
                                 <thead className="bg-slate-50 border-b border-slate-200 sticky top-0 z-10">
                                     <tr>
                                         <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase tracking-wider">Student Name</th>
+                                        <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase tracking-wider">Role / Type</th>
                                         <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase tracking-wider">Email</th>
                                         <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase tracking-wider">Phone</th>
                                         <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase tracking-wider">Enrolled Batches</th>
@@ -230,6 +232,11 @@ export default function EnrolledStudentsListModal({ isOpen, onClose }: EnrolledS
                                     {filteredStudents.map(student => (
                                         <tr key={student.id} className="hover:bg-slate-50 transition-colors">
                                             <td className="px-6 py-4 text-sm font-medium text-slate-900">{student.name}</td>
+                                            <td className="px-6 py-4 text-sm">
+                                                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${student.isUnpaidIntern ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                                                    {student.isUnpaidIntern ? 'Unpaid Intern (Unpaid)' : 'Student (Paid)'}
+                                                </span>
+                                            </td>
                                             <td className="px-6 py-4 text-sm text-slate-600">{student.email}</td>
                                             <td className="px-6 py-4 text-sm text-slate-600">{student.phone}</td>
                                             <td className="px-6 py-4">
