@@ -7,6 +7,12 @@ interface Student {
     email: string;
     phone: string;
     candidateStatus: string;
+    isUnpaidIntern?: boolean;
+    type?: 'paid' | 'unpaid';
+    typeLabel?: string;
+    learnerType?: 'student' | 'unpaid-intern';
+    learnerRoleLabel?: string;
+    sourceList?: string;
     packageId?: number;
     enrolledBatches?: { id: number; name: string }[];
     packageName?: string | null;
@@ -29,16 +35,16 @@ export default function EnrollmentModal({ isOpen, onClose, batchId, batchName, s
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    // Search states
+    // Search & Learner Type Filter states ('all' | 'student' | 'unpaid-intern')
     const [nameSearch, setNameSearch] = useState('');
-
+    const [typeFilter, setTypeFilter] = useState<'all' | 'student' | 'unpaid-intern'>('all');
 
     useEffect(() => {
         if (isOpen) {
             fetchStudents();
             setSelectedIds(new Set());
             setNameSearch('');
-
+            setTypeFilter('all');
         }
     }, [isOpen]);
 
@@ -57,7 +63,7 @@ export default function EnrollmentModal({ isOpen, onClose, batchId, batchName, s
             }
         } catch (err) {
             console.error('Failed to fetch enrollment students:', err);
-            setError('Failed to load students.');
+            setError('Failed to load students from Class List and Paid List.');
         } finally {
             setLoading(false);
         }
@@ -89,7 +95,7 @@ export default function EnrollmentModal({ isOpen, onClose, batchId, batchName, s
         }
 
         if (selectedIds.size === 0) {
-            setError('Please select at least one student to enroll.');
+            setError('Please select at least one learner to move to this batch.');
             return;
         }
 
@@ -105,17 +111,13 @@ export default function EnrollmentModal({ isOpen, onClose, batchId, batchName, s
             const response = await apiRequest('/api/batches/students/addstudent-tobatch', {
                 method: 'POST',
                 body: payload,
-                timeout: 300000 // 5 minutes timeout for large batches
+                timeout: 300000
             });
 
             if (response.success) {
-                console.log('Enrollment success:', response.message);
                 const count = selectedIds.size;
-                const msg = `successfully added ${count} student${count === 1 ? '' : 's'} to batch`;
-                
-                // Show a clear popup as requested
+                const msg = `Successfully moved ${count} learner${count === 1 ? '' : 's'} to ${batchName || 'batch'} and sent notifications.`;
                 window.alert(msg);
-                
                 if (onSuccess) {
                     onSuccess(msg);
                 }
@@ -131,40 +133,47 @@ export default function EnrollmentModal({ isOpen, onClose, batchId, batchName, s
         }
     };
 
-    // Filter students based on search terms and exclude already enrolled
-    const filteredStudents = students.filter(student => {
-        // Exclude students already enrolled in this specific batch
+    const availableStudents = students.filter(student => {
         const isAlreadyEnrolled = student.enrolledBatches?.some(b => b.id === batchId);
-        if (isAlreadyEnrolled) return false;
+        return !isAlreadyEnrolled;
+    });
 
-        const matchesName = student.name.toLowerCase().includes(nameSearch.toLowerCase()) ||
-            student.email.toLowerCase().includes(nameSearch.toLowerCase()) ||
-            student.phone.includes(nameSearch);
+    const paidStudentsCount = availableStudents.filter(s => !s.isUnpaidIntern).length;
+    const unpaidInternsCount = availableStudents.filter(s => Boolean(s.isUnpaidIntern)).length;
+
+    const filteredStudents = availableStudents.filter(student => {
+        const isUnpaid = Boolean(student.isUnpaidIntern);
+        if (typeFilter === 'student' && isUnpaid) return false;
+        if (typeFilter === 'unpaid-intern' && !isUnpaid) return false;
+
+        const q = nameSearch.toLowerCase();
+        const matchesName = !q ||
+            student.name.toLowerCase().includes(q) ||
+            student.email.toLowerCase().includes(q) ||
+            (student.phone || '').includes(nameSearch);
 
         return matchesName;
-    }).sort((a, b) => {
-        const nameA = a.name ? a.name.toLowerCase() : '';
-        const nameB = b.name ? b.name.toLowerCase() : '';
-        return nameA.localeCompare(nameB);
-    });
+    }).sort((a, b) => (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase()));
 
     if (!isOpen) return null;
 
     return (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-            <div className="bg-white rounded-xl shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col">
+            <div className="bg-white rounded-xl shadow-xl w-full max-w-5xl max-h-[90vh] flex flex-col">
                 {/* Header */}
                 <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
                     <div>
                         <h3 className="text-lg font-semibold text-slate-800">
-                            Viewing Enrollments for {batchName || 'Batch'}
+                            Move Learners to {batchName || 'Batch'}
                         </h3>
-                        <p className="text-xs text-slate-500 mt-0.5">Select students to enroll in this batch</p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                            Learners from Class List &amp; Paid List — Paid appear as Students, Unpaid appear as Unpaid Interns
+                        </p>
                     </div>
                     <div className="flex items-center gap-4">
                         {studentCount !== undefined && (
                             <span className="text-sm font-medium text-indigo-700 bg-indigo-50 px-3 py-1 rounded-full border border-indigo-100">
-                                Total {studentCount} student{studentCount === 1 ? '' : 's'} enrolled
+                                Total {studentCount} learner{studentCount === 1 ? '' : 's'} enrolled
                             </span>
                         )}
                         <button
@@ -180,35 +189,61 @@ export default function EnrollmentModal({ isOpen, onClose, batchId, batchName, s
 
                 {/* Toolbar */}
                 <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 flex flex-col gap-3">
-                    <div className="flex gap-4">
-                        <div className="relative flex-1">
+                    <div className="flex flex-wrap gap-3 items-center">
+                        <div className="relative flex-1 min-w-[220px]">
                             <input
                                 type="text"
-                                placeholder="Search by name or email..."
+                                placeholder="Search by name, phone, or email..."
                                 value={nameSearch}
                                 onChange={(e) => setNameSearch(e.target.value)}
-                                className="w-full pl-8 pr-3 py-1.5 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                                className="w-full pl-8 pr-3 py-1.5 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500 bg-white"
                             />
                             <svg className="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                             </svg>
                         </div>
+
+                        <div className="flex items-center gap-1.5 bg-white p-1 rounded-lg border border-slate-200">
+                            <button
+                                type="button"
+                                onClick={() => setTypeFilter('all')}
+                                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${typeFilter === 'all' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                            >
+                                All ({availableStudents.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setTypeFilter('student')}
+                                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${typeFilter === 'student' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                            >
+                                Students · Paid ({paidStudentsCount})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setTypeFilter('unpaid-intern')}
+                                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${typeFilter === 'unpaid-intern' ? 'bg-amber-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                            >
+                                Unpaid Interns ({unpaidInternsCount})
+                            </button>
+                        </div>
                     </div>
 
                     <div className="flex items-center gap-3">
                         <button
+                            type="button"
                             onClick={handleSelectAll}
                             className="text-xs font-medium text-indigo-600 hover:text-indigo-700 hover:underline"
                         >
                             Select All
                         </button>
                         <button
+                            type="button"
                             onClick={handleDeselectAll}
                             className="text-xs font-medium text-slate-500 hover:text-slate-700 hover:underline"
                         >
                             Deselect All
                         </button>
-                        <span className="text-xs text-slate-400 ml-auto">
+                        <span className="text-xs text-slate-500 ml-auto font-medium">
                             {selectedIds.size} selected
                         </span>
                     </div>
@@ -217,11 +252,11 @@ export default function EnrollmentModal({ isOpen, onClose, batchId, batchName, s
                 {/* Content */}
                 <div className="flex-1 overflow-y-auto p-0">
                     {loading ? (
-                        <div className="p-8 text-center text-slate-500 text-sm">Loading students...</div>
+                        <div className="p-8 text-center text-slate-500 text-sm">Loading Class List &amp; Paid List learners...</div>
                     ) : error ? (
                         <div className="p-8 text-center text-rose-500 text-sm">{error}</div>
-                    ) : students.length === 0 ? (
-                        <div className="p-8 text-center text-slate-500 text-sm">No students found available for enrollment.</div>
+                    ) : availableStudents.length === 0 ? (
+                        <div className="p-8 text-center text-slate-500 text-sm">No remaining Class List or Paid List learners available for enrollment.</div>
                     ) : (
                         <table className="w-full text-left border-collapse">
                             <thead className="bg-slate-50 sticky top-0 z-10">
@@ -230,20 +265,22 @@ export default function EnrollmentModal({ isOpen, onClose, batchId, batchName, s
                                     <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase">Name</th>
                                     <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase">Email</th>
                                     <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase">Phone</th>
-                                    <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase">Status</th>
+                                    <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase">Role / Type</th>
+                                    <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase">Source</th>
                                     <th className="px-6 py-3 text-xs font-semibold text-slate-700 uppercase">Enrolled Batches</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
                                 {filteredStudents.length === 0 ? (
                                     <tr>
-                                        <td colSpan={6} className="px-6 py-8 text-center text-slate-500 text-sm">
+                                        <td colSpan={7} className="px-6 py-8 text-center text-slate-500 text-sm">
                                             No matches found.
                                         </td>
                                     </tr>
                                 ) : (
                                     filteredStudents.map((student) => {
                                         const isSelected = selectedIds.has(student.id);
+                                        const isUnpaid = Boolean(student.isUnpaidIntern);
                                         return (
                                             <tr
                                                 key={student.id}
@@ -261,8 +298,13 @@ export default function EnrollmentModal({ isOpen, onClose, batchId, batchName, s
                                                 <td className="px-6 py-3 text-sm text-slate-800 font-medium">{student.name}</td>
                                                 <td className="px-6 py-3 text-sm text-slate-600">{student.email}</td>
                                                 <td className="px-6 py-3 text-sm text-slate-600">{student.phone}</td>
-                                                <td className="px-6 py-3 text-sm text-slate-600 capitalize">
-                                                    {(student.paymentStatus === 'fully paid' || student.paymentStatus === 'paid') ? 'Paid' : (student.candidateStatus || '-')}
+                                                <td className="px-6 py-3 text-sm">
+                                                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${isUnpaid ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`}>
+                                                        {isUnpaid ? 'Unpaid Intern (Unpaid)' : 'Student (Paid)'}
+                                                    </span>
+                                                </td>
+                                                <td className="px-6 py-3 text-xs text-slate-600 font-medium">
+                                                    {student.sourceList || (student.paymentStatus === 'fully paid' ? 'Paid List' : 'Class List')}
                                                 </td>
                                                 <td className="px-6 py-3 text-sm text-slate-600" title={student.enrolledBatches?.map(b => b.name.trim()).filter(Boolean).join(', ') || 'None'}>
                                                     {student.enrolledBatches && student.enrolledBatches.length > 0
@@ -282,17 +324,19 @@ export default function EnrollmentModal({ isOpen, onClose, batchId, batchName, s
                 {/* Footer */}
                 <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-200 bg-white">
                     <button
+                        type="button"
                         onClick={onClose}
                         className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
                     >
                         Cancel
                     </button>
                     <button
+                        type="button"
                         onClick={handleSave}
-                        disabled={loading}
+                        disabled={loading || selectedIds.size === 0}
                         className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors disabled:opacity-50"
                     >
-                        Save Enrollments
+                        Move to Batch ({selectedIds.size})
                     </button>
                 </div>
             </div>

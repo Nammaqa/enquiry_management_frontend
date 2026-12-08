@@ -4,6 +4,7 @@ import { apiRequest } from '../utils/api';
 import { sortEnquiriesByLatest } from '../utils/sortEnquiries';
 import type { CallLogEntry, Enquiry, Package, Subject } from '../types';
 import * as XLSX from 'xlsx';
+import MoveToBatchModal from '../components/MoveToBatchModal';
 
 export default function PaidList() {
     const [enquiries, setEnquiries] = useState<Enquiry[]>([]);
@@ -18,6 +19,8 @@ export default function PaidList() {
     const [fetchingLogs, setFetchingLogs] = useState(false);
     const [savingLog, setSavingLog] = useState(false);
     const [logError, setLogError] = useState<string | null>(null);
+    const [moveTarget, setMoveTarget] = useState<{ id: number; name: string; isUnpaidIntern?: boolean } | null>(null);
+    const [moveSuccess, setMoveSuccess] = useState<string | null>(null);
     const navigate = useNavigate();
     const role = localStorage.getItem('userRole');
     const isAccounts = role === 'ACCOUNTS';
@@ -346,6 +349,12 @@ export default function PaidList() {
                     {error}
                 </div>
             )}
+            {moveSuccess && (
+                <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 px-4 py-3 rounded-lg text-sm flex justify-between items-center">
+                    <span>{moveSuccess}</span>
+                    <button onClick={() => setMoveSuccess(null)} className="text-emerald-700 font-bold">✕</button>
+                </div>
+            )}
 
             {/* Search and Filter Section */}
             <div className="bg-white px-6 py-4 rounded-xl border border-slate-200 shadow-sm">
@@ -517,8 +526,18 @@ export default function PaidList() {
                                         </td>
                                         <td className="px-3 py-4">
                                             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${enquiry.isUnpaidIntern ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'}`}>
-                                                {enquiry.isUnpaidIntern ? 'Unpaid' : 'Paid'}
+                                                {enquiry.isUnpaidIntern ? 'Unpaid (Intern)' : 'Paid (Student)'}
                                             </span>
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setMoveTarget({ id: enquiry.id, name: enquiry.name, isUnpaidIntern: Boolean(enquiry.isUnpaidIntern) });
+                                                }}
+                                                className="mt-1.5 block text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 hover:underline"
+                                            >
+                                                + Move to Batch
+                                            </button>
                                         </td>
                                         <td className="px-3 py-4">
                                             {enquiry.isSentBack ? (
@@ -733,6 +752,16 @@ export default function PaidList() {
                     </div>
                 </div>
             )}
+
+            <MoveToBatchModal
+                isOpen={Boolean(moveTarget)}
+                onClose={() => setMoveTarget(null)}
+                learner={moveTarget}
+                onSuccess={(msg) => {
+                    setMoveSuccess(msg);
+                    fetchAllData();
+                }}
+            />
         </div>
     );
 }

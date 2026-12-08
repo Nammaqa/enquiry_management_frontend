@@ -95,8 +95,9 @@ export default function Batches() {
     const [currentPage, setCurrentPage] = useState(1);
     const [itemsPerPage, setItemsPerPage] = useState(10);
 
-    // Search state
+    // Search & Status Group Filter state
     const [searchQuery, setSearchQuery] = useState('');
+    const [batchViewTab, setBatchViewTab] = useState<'split' | 'active' | 'completed'>('split');
 
     // Form state
     const [batchForm, setBatchForm] = useState({
@@ -405,6 +406,115 @@ export default function Batches() {
         batch.code.toLowerCase().includes(searchQuery.toLowerCase())
     );
 
+    const isCompletedStatus = (status?: string) => String(status || '').toLowerCase().trim() === 'completed';
+    const activeBatches = filteredBatches.filter(b => !isCompletedStatus(b.status));
+    const completedBatches = filteredBatches.filter(b => isCompletedStatus(b.status));
+
+    const renderBatchTableSection = (title: string, subtitle: string, sectionBatches: Batch[], badgeClass: string) => (
+        <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                <div>
+                    <h2 className="text-base font-bold text-slate-800">{title}</h2>
+                    <p className="text-xs text-slate-500">{subtitle}</p>
+                </div>
+                <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${badgeClass}`}>
+                    {sectionBatches.length} batch{sectionBatches.length === 1 ? '' : 'es'}
+                </span>
+            </div>
+            <div className="overflow-x-auto">
+                <table className="w-full">
+                    <thead className="bg-slate-50 border-b border-slate-200">
+                        <tr>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Batch Name</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Code</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Subject</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Instructor</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Status</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Students</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Enrollment Count</th>
+                            <th className="px-4 py-3 text-right text-xs font-semibold text-slate-700 uppercase">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                        {loading && batches.length === 0 ? (
+                            <tr>
+                                <td colSpan={8} className="px-4 py-8 text-center text-slate-500 text-sm">
+                                    Loading batches...
+                                </td>
+                            </tr>
+                        ) : sectionBatches.length === 0 ? (
+                            <tr>
+                                <td colSpan={8} className="px-4 py-8 text-center text-slate-500 text-sm">
+                                    No batches in this section.
+                                </td>
+                            </tr>
+                        ) : (
+                            sectionBatches.map((batch) => (
+                                <tr key={batch.id} className="hover:bg-slate-50 transition-colors">
+                                    <td className="px-4 py-3 text-sm text-slate-800 font-medium">{batch.name}</td>
+                                    <td className="px-4 py-3 text-sm text-slate-600">{batch.code}</td>
+                                    <td className="px-4 py-3 text-sm text-slate-600">{getSubjectName(batch.subjectId)}</td>
+                                    <td className="px-4 py-3 text-sm text-slate-600">{getInstructorName(batch.instructorId, batch)}</td>
+                                    <td className="px-4 py-3 text-sm">
+                                        <span className={`px-2 py-1 rounded text-xs font-medium ${batch.status === 'completed' ? 'bg-slate-200 text-slate-700' :
+                                            batch.status === 'In progress' ? 'bg-emerald-100 text-emerald-700' :
+                                                'bg-amber-100 text-amber-700'
+                                            }`}>
+                                            {batch.status === 'In progress' ? 'In progress (Active)' : batch.status}
+                                        </span>
+                                    </td>
+                                    <td className="px-4 py-3 text-sm text-slate-600">{batch.numberOfStudents || 0}</td>
+                                    <td className="px-4 py-3 text-sm text-slate-600 font-medium">{batch.enrolledCount || 0}</td>
+                                    <td className="px-4 py-3 text-right">
+                                        {batch.sessionQr && (
+                                            <button
+                                                onClick={() => showQrPreview(batch)}
+                                                title="Preview Session QR"
+                                                className="inline-flex items-center gap-1 text-slate-500 hover:text-indigo-600 px-2 py-1 rounded transition-colors"
+                                            >
+                                                <EyeIcon />
+                                            </button>
+                                        )}
+                                        <button
+                                            onClick={() => {
+                                                setEnrollmentBatchId(batch.id);
+                                                setEnrollmentBatchName(batch.name);
+                                                setEnrollmentBatchStudentCount(batch.enrolledCount || 0);
+                                                setIsEnrollmentModalOpen(true);
+                                            }}
+                                            title="Move Students & Unpaid Interns to Batch"
+                                            className="inline-flex items-center gap-1 text-slate-600 hover:text-indigo-600 px-3 py-1 rounded transition-colors text-sm font-medium border border-slate-200 hover:border-indigo-200"
+                                        >
+                                            Move Students
+                                        </button>
+                                        <button
+                                            onClick={() => {
+                                                setStudentListBatchId(batch.id);
+                                                setStudentListBatchName(batch.name);
+                                                setIsStudentListModalOpen(true);
+                                            }}
+                                            title="Student List"
+                                            className="inline-flex items-center gap-1 text-slate-500 hover:text-indigo-600 px-3 py-1 rounded transition-colors text-sm font-medium border border-slate-200 hover:border-indigo-200 ml-2"
+                                        >
+                                            Student List
+                                        </button>
+                                        <button
+                                            onClick={() => openModal(batch)}
+                                            title="Edit Batch & Assign Instructor"
+                                            className="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-700 px-2 py-1 rounded transition-colors ml-1"
+                                        >
+                                            <EditIcon />
+                                        </button>
+                                    </td>
+                                </tr>
+                            ))
+                        )}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+
     return (
         <div className="space-y-4">
             {/* Header */}
@@ -453,10 +563,33 @@ export default function Batches() {
                 </div>
             )}
             
-            {/* Search Bar */}
+            {/* Active vs Completed Filter Tabs + Search Bar */}
             {batches.length > 0 && (
-                <div className="bg-white rounded-lg border border-slate-200 mb-4 p-4">
-                    <div className="flex items-center gap-2">
+                <div className="bg-white rounded-lg border border-slate-200 mb-4 p-4 flex flex-wrap items-center gap-3">
+                    <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg">
+                        <button
+                            type="button"
+                            onClick={() => setBatchViewTab('split')}
+                            className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${batchViewTab === 'split' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-white'}`}
+                        >
+                            All ({filteredBatches.length})
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setBatchViewTab('active')}
+                            className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${batchViewTab === 'active' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:bg-white'}`}
+                        >
+                            Active Batches ({activeBatches.length})
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setBatchViewTab('completed')}
+                            className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${batchViewTab === 'completed' ? 'bg-slate-700 text-white' : 'text-slate-600 hover:bg-white'}`}
+                        >
+                            Completed Batches ({completedBatches.length})
+                        </button>
+                    </div>
+                    <div className="flex items-center gap-2 flex-1 min-w-[220px]">
                         <svg className="w-5 h-5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                         </svg>
@@ -485,160 +618,23 @@ export default function Batches() {
                 </div>
             )}
 
-            {/* Pagination Controls - Top */}
-            {filteredBatches.length > 0 && (
-                <div className="flex items-center justify-between px-4 py-3 bg-white rounded-lg border border-slate-200 mb-4">
-                    <div className="flex items-center gap-4">
-                        <div className="text-sm text-slate-600">
-                            Showing {Math.min((currentPage - 1) * itemsPerPage + 1, filteredBatches.length)} to {Math.min(currentPage * itemsPerPage, filteredBatches.length)} of {filteredBatches.length} batches
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <label className="text-sm text-slate-600">Rows per page:</label>
-                            <select
-                                value={itemsPerPage}
-                                onChange={(e) => {
-                                    setItemsPerPage(Number(e.target.value));
-                                    setCurrentPage(1);
-                                }}
-                                className="px-2 py-1 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50"
-                            >
-                                <option value={5}>5</option>
-                                <option value={10}>10</option>
-                                <option value={25}>25</option>
-                                <option value={50}>50</option>
-                                <option value={100}>100</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <button
-                            onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-                            disabled={currentPage === 1}
-                            className="px-3 py-1 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                            Previous
-                        </button>
-                        <div className="flex items-center gap-1">
-                            {Array.from({ length: Math.ceil(filteredBatches.length / itemsPerPage) }, (_, i) => (
-                                <button
-                                    key={i + 1}
-                                    onClick={() => setCurrentPage(i + 1)}
-                                    className={`px-2 py-1 rounded text-sm font-medium ${
-                                        currentPage === i + 1
-                                            ? 'bg-indigo-600 text-white'
-                                            : 'border border-slate-300 text-slate-700 hover:bg-slate-50'
-                                    }`}
-                                >
-                                    {i + 1}
-                                </button>
-                            ))}
-                        </div>
-                        <button
-                            onClick={() => setCurrentPage(prev => Math.min(prev + 1, Math.ceil(filteredBatches.length / itemsPerPage)))}
-                            disabled={currentPage === Math.ceil(filteredBatches.length / itemsPerPage)}
-                            className="px-3 py-1 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                            Next
-                        </button>
-                    </div>
-                </div>
-            )}
+            {/* Active Batches Section */}
+            {(batchViewTab === 'split' || batchViewTab === 'active') &&
+                renderBatchTableSection(
+                    'Active Batches',
+                    'Batches with status "In progress" (Active) and "yet to start" (Upcoming)',
+                    activeBatches,
+                    'bg-emerald-100 text-emerald-800'
+                )}
 
-            {/* Batches Table */}
-            <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
-                <div className="overflow-x-auto">
-                    <table className="w-full">
-                        <thead className="bg-slate-50 border-b border-slate-200">
-                            <tr>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Batch Name</th>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Code</th>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Subject</th>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Instructor</th>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Status</th>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Students</th>
-                                <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Enrollment Count</th>
-                                {/* <th className="px-4 py-3 text-left text-xs font-semibold text-slate-700 uppercase">Image</th> */}
-                                <th className="px-4 py-3 text-right text-xs font-semibold text-slate-700 uppercase">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-200">
-                            {loading && batches.length === 0 ? (
-                                <tr>
-                                    <td colSpan={8} className="px-4 py-8 text-center text-slate-500 text-sm">
-                                        Loading batches...
-                                    </td>
-                                </tr>
-                            ) : filteredBatches.length === 0 ? (
-                                <tr>
-                                    <td colSpan={8} className="px-4 py-8 text-center text-slate-500 text-sm">
-                                        {batches.length === 0 ? 'No batches found. Click "Create Batch" to create one.' : 'No batches match your search.'}
-                                    </td>
-                                </tr>
-                            ) : (
-                                filteredBatches.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage).map((batch) => (
-                                    <tr key={batch.id} className="hover:bg-slate-50 transition-colors">
-                                        <td className="px-4 py-3 text-sm text-slate-800">{batch.name}</td>
-                                        <td className="px-4 py-3 text-sm text-slate-600">{batch.code}</td>
-                                        <td className="px-4 py-3 text-sm text-slate-600">{getSubjectName(batch.subjectId)}</td>
-                                        <td className="px-4 py-3 text-sm text-slate-600">{getInstructorName(batch.instructorId, batch)}</td>
-                                        <td className="px-4 py-3 text-sm">
-                                            <span className={`px-2 py-1 rounded text-xs font-medium ${batch.status === 'completed' ? 'bg-green-100 text-green-700' :
-                                                batch.status === 'In progress' ? 'bg-blue-100 text-blue-700' :
-                                                    'bg-yellow-100 text-yellow-700'
-                                                }`}>
-                                                {batch.status}
-                                            </span>
-                                        </td>
-                                        <td className="px-4 py-3 text-sm text-slate-600">{batch.numberOfStudents || 0}</td>
-                                        <td className="px-4 py-3 text-sm text-slate-600 font-medium">{batch.enrolledCount || 0}</td>
-                                        {/* image column removed from UI */}
-                                        <td className="px-4 py-3 text-right">
-                                            {batch.sessionQr && (
-                                                <button
-                                                    onClick={() => showQrPreview(batch)}
-                                                    title="Preview Session QR"
-                                                    className="inline-flex items-center gap-1 text-slate-500 hover:text-indigo-600 px-2 py-1 rounded transition-colors"
-                                                >
-                                                    <EyeIcon />
-                                                </button>
-                                            )}
-                                            <button
-                                                onClick={() => {
-                                                    setEnrollmentBatchId(batch.id);
-                                                    setEnrollmentBatchName(batch.name);
-                                                    setEnrollmentBatchStudentCount(batch.enrolledCount || 0);
-                                                    setIsEnrollmentModalOpen(true);
-                                                }}
-                                                title="Enrollments"
-                                                className="inline-flex items-center gap-1 text-slate-500 hover:text-indigo-600 px-3 py-1 rounded transition-colors text-sm font-medium border border-slate-200 hover:border-indigo-200"
-                                            >
-                                                Enroll
-                                            </button>
-                                            <button
-                                                onClick={() => {
-                                                    setStudentListBatchId(batch.id);
-                                                    setStudentListBatchName(batch.name);
-                                                    setIsStudentListModalOpen(true);
-                                                }}
-                                                title="Student List"
-                                                className="inline-flex items-center gap-1 text-slate-500 hover:text-indigo-600 px-3 py-1 rounded transition-colors text-sm font-medium border border-slate-200 hover:border-indigo-200 ml-2"
-                                            >
-                                                Student List
-                                            </button>
-                                            <button
-                                                onClick={() => openModal(batch)}
-                                                className="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-700 px-2 py-1 rounded transition-colors"
-                                            >
-                                                <EditIcon />
-                                            </button>
-                                        </td>
-                                    </tr>
-                                ))
-                            )}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+            {/* Completed Batches Section */}
+            {(batchViewTab === 'split' || batchViewTab === 'completed') &&
+                renderBatchTableSection(
+                    'Completed Batches',
+                    'Batches with status "completed"',
+                    completedBatches,
+                    'bg-slate-200 text-slate-700'
+                )}
 
             {isQrPreviewOpen && qrPreviewSrc && (
                 <div
